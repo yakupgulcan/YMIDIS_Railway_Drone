@@ -1,0 +1,153 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <world name="map">
+    <physics name="1ms" type="ignore">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system"
+      name="gz::sim::systems::Physics">
+    </plugin>
+    <plugin
+      filename="gz-sim-sensors-system"
+      name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-user-commands-system"
+      name="gz::sim::systems::UserCommands">
+    </plugin>
+    <plugin filename="gz-sim-scene-broadcaster-system"
+      name="gz::sim::systems::SceneBroadcaster">
+    </plugin>
+    <plugin filename="gz-sim-air-pressure-system"
+      name="gz::sim::systems::AirPressure">
+    </plugin>
+    <plugin filename="gz-sim-air-speed-system"
+      name="gz::sim::systems::AirSpeed">
+    </plugin>
+    <plugin filename="gz-sim-altimeter-system"
+      name="gz::sim::systems::Altimeter">
+    </plugin>
+    <plugin filename="gz-sim-imu-system"
+      name="gz::sim::systems::Imu">
+    </plugin>
+    <plugin filename="gz-sim-magnetometer-system"
+      name="gz::sim::systems::Magnetometer">
+    </plugin>
+    <plugin filename="gz-sim-navsat-system"
+      name="gz::sim::systems::NavSat">
+    </plugin>
+
+    <scene>
+      <ambient>1 1 1 1</ambient>
+      <background>0.800000012 0.800000012 0.800000012 1</background>
+      <sky/>
+      <shadows>true</shadows>
+    </scene>
+
+    <gravity>0 0 -9.8000000000000007</gravity>
+    <magnetic_field>5.5644999999999998e-06 2.2875799999999999e-05 -4.2388400000000002e-05</magnetic_field>
+    <atmosphere type='adiabatic'/>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.8 0.8 0.8 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <spherical_coordinates>
+      <latitude_deg>-35.3632621</latitude_deg>
+      <longitude_deg>149.1652374</longitude_deg>
+      <elevation>10.0</elevation>
+      <heading_deg>0</heading_deg>
+      <surface_model>EARTH_WGS84</surface_model>
+    </spherical_coordinates>
+
+
+    <model name="mud_box">
+      <static>true</static> <pose>0 0 0 0 0 0</pose>
+      <link name="link">
+        
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>5000 5000</size> 
+            </plane>
+          </geometry>
+        </collision>
+
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>5000 5000</size> 
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.36 0.25 0.20 1</ambient>
+            <diffuse>0.36 0.25 0.20 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular> 
+          </material>
+        </visual>
+      </link>
+    </model>
+    
+    
+    <include>
+      <uri>model://iris_with_gimbal</uri>
+      <name>iris</name>
+      <pose degrees="true">-175 137 0.195 0 0 90</pose>
+    </include>
+
+    <include>
+      <uri>model://train_ride</uri>
+      <pose>0.0368 268.03799 3.4423 1.5707 6.3222 0.0851</pose> <!-- Derece Degil Bunlar radyan-->
+    </include>
+    
+    <include>
+      <uri>model://train_ride</uri>
+      <name>train_ride_2</name>
+      <pose>-53.3386 706.1836 3.4438 1.5772 0.0385 0.2527</pose>
+    </include>
+
+    <include>
+      <uri>model://train_ride</uri>
+      <name>train_ride_3</name>
+      <pose>-174.58 71.1351 3.4428 1.5686 6.3222 0.0851</pose>
+    </include>
+    
+    <include>
+      <uri>model://railway_curved</uri>
+      <pose>-89.414520263671875 71.386642456054688 -7.7766499519348145 1.5708000632433039 1.8470082657762177e-08 -0.25299999876361784</pose>
+    </include>
+    
+    <include>
+      <uri>model://railway_curved</uri>
+      <name>railway_curved_1</name>
+      <pose>-84.427497863769531 72.8905029296875 -7.7766499519348145 1.5708000632433039 1.8470082657762177e-08 -0.25299999876361784</pose>
+    </include>
+    
+    <include>
+      <uri>model://railway_semi_curved</uri>
+      <name>railway_semi_curved</name>
+      <pose>-24.646739959716797 493.37106323242188 5.0015501976013184 1.5707999819292797 5.0525238732494622e-06 -1.4253100245916694</pose>
+    </include>
+    
+    <include>
+      <uri>model://railway_semi_curved</uri>
+      <name>railway_semi_curved_1</name>
+      <pose>-18.42881965637207 493.21383666992188 5.0011835098266602 1.5708000052635103 3.4774726769896269e-06 -1.4313499744367368</pose>
+    </include>
+
+  </world>
+</sdf>
