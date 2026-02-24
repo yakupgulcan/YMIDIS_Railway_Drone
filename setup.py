@@ -53,6 +53,7 @@ setup(
             "zehphyr_roll_pitch = idis_drone.zehphyr_roll_pitch:main",
             "custom_gcs = idis_drone.custom_gcs:main",
             "rail_segmentation = idis_drone.rail_segmentation:main",
+            "save_video = idis_drone.save_video:main",
         ],
     },
 )

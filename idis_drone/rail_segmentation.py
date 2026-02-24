@@ -9,33 +9,23 @@ from cv_bridge import CvBridge
 
 import cv2
 import numpy as np
-import tensorflow as tf
-import time
+from dataclasses import dataclass
 
 
-class RailSegmentationNode(Node):
+@dataclass
+class RailState:
+    left_line: np.ndarray | None = None
+    right_line: np.ndarray | None = None
+    alpha: float = 0.85
+
+
+class RailEdgeNode(Node):
 
     def __init__(self):
-        super().__init__('rail_tf_segmentation_node')
-
-        self.get_logger().info("Node initializing...")
+        super().__init__('rail_edge_node')
 
         self.bridge = CvBridge()
-
-        # MODEL LOAD
-        try:
-            self.get_logger().info("Loading model...")
-            self.model = tf.keras.models.load_model(
-                "/home/yakup/ai_models/best_rail_autoencoder_tf_1308.h5",
-                compile=False
-            )
-            self.get_logger().info("Model loaded successfully!")
-            self.get_logger().info(f"Model input shape: {self.model.input_shape}")
-            self.get_logger().info(f"Model output shape: {self.model.output_shape}")
-
-        except Exception as e:
-            self.get_logger().error(f"Model load FAILED: {str(e)}")
-            raise e
+        self.state = RailState(alpha=0.85)
 
         self.subscription = self.create_subscription(
             Image,
@@ -43,111 +33,154 @@ class RailSegmentationNode(Node):
             self.image_callback,
             10)
 
-        self.publisher = self.create_publisher(
-            Point,
-            '/rail_center',
-            10)
+        self.center_pub = self.create_publisher(Point, '/rail_center', 10)
+        self.debug_pub = self.create_publisher(Image, '/rail_debug', 10)
 
-        self.get_logger().info("TF Rail Segmentation Node Started")
+        self.get_logger().info("Rail Edge Detection Node Started")
 
-    def preprocess(self, frame):
-        input_size = (256, 256)
-        resized = cv2.resize(frame, input_size)
-        normalized = resized / 255.0
-        return normalized
+    # -------------------------------------------------
 
-    def postprocess_mask(self, pred, original_shape):
+    def normalize_line(self, line):
+        x1,y1,x2,y2 = map(float, line)
+        if y1 <= y2:
+            return np.array([x1,y1,x2,y2], dtype=np.float32)
+        return np.array([x2,y2,x1,y1], dtype=np.float32)
 
-        mask = pred.squeeze()
+    def fit_x_at_y(self, line, y):
+        x1,y1,x2,y2 = line
+        if y2 == y1:
+            return float(x1)
+        return float(np.interp(y, [y1, y2], [x1, x2]))
 
-        self.get_logger().info(f"Raw prediction min: {mask.min()}, max: {mask.max()}")
+    def ema_line(self, prev, new):
+        if prev is None:
+            return new
+        return self.state.alpha * prev + (1 - self.state.alpha) * new
 
-        mask = (mask > 0.5).astype(np.uint8)
+    # -------------------------------------------------
 
-        mask = cv2.resize(
-            mask,
-            (original_shape[1], original_shape[0]),
-            interpolation=cv2.INTER_NEAREST
+    def detect_two_rails(self, frame):
+
+        h, w = frame.shape[:2]
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+        edges = cv2.Canny(blur, 60, 180)
+
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        edges = cv2.dilate(edges, kernel, iterations=1)
+
+        lines = cv2.HoughLinesP(
+            edges,
+            1,
+            np.pi/180,
+            threshold=120,
+            minLineLength=int(0.35 * h),
+            maxLineGap=60
         )
 
-        return mask
+        if lines is None:
+            return None, None
 
-    def compute_center(self, mask):
-        h, w = mask.shape
-        ys, xs = np.where(mask > 0)
+        candidates = []
+        for l in lines[:, 0, :]:
+            x1,y1,x2,y2 = l
+            dx = x2 - x1
+            dy = y2 - y1
+            if dy == 0:
+                continue
 
-        self.get_logger().info(f"Mask positive pixel count: {len(xs)}")
+            slope_abs = abs(dx / dy)
+            length = np.hypot(dx, dy)
 
-        if len(xs) == 0:
-            return None
+            if slope_abs < 0.35 and length > 0.25 * h:
+                candidates.append(self.normalize_line(l))
 
-        x_mean = np.mean(xs)
-        y_mean = np.mean(ys)
+        if len(candidates) < 2:
+            return None, None
 
-        return x_mean / w, y_mean / h
+        y_mid = h * 0.5
+        items = []
 
-    def draw_plus(self, image, x, y, color=(0, 0, 255), size=15):
-        cv2.line(image, (x - size, y), (x + size, y), color, 2)
-        cv2.line(image, (x, y - size), (x, y + size), color, 2)
+        for l in candidates:
+            x_mid = self.fit_x_at_y(l, y_mid)
+            length = np.hypot(l[2]-l[0], l[3]-l[1])
+            items.append((x_mid, length, l))
+
+        items.sort(key=lambda t: t[0])
+        x_center = w * 0.5
+
+        left_pool = [it for it in items if it[0] < x_center]
+        right_pool = [it for it in items if it[0] >= x_center]
+
+        if not left_pool or not right_pool:
+            left_candidate = items[0]
+            right_candidate = items[-1]
+        else:
+            left_candidate = max(left_pool, key=lambda it: it[1])
+            right_candidate = max(right_pool, key=lambda it: it[1])
+
+        left_line = left_candidate[2]
+        right_line = right_candidate[2]
+
+        if self.fit_x_at_y(left_line, y_mid) > self.fit_x_at_y(right_line, y_mid):
+            left_line, right_line = right_line, left_line
+
+        left_line = self.ema_line(self.state.left_line, left_line)
+        right_line = self.ema_line(self.state.right_line, right_line)
+
+        return left_line, right_line
+
+    # -------------------------------------------------
 
     def image_callback(self, msg):
 
-        self.get_logger().info("Image received")
+        frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        h, w = frame.shape[:2]
 
-        try:
-            frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
-        except Exception as e:
-            self.get_logger().error(f"CV bridge error: {str(e)}")
+        left_line, right_line = self.detect_two_rails(frame)
+
+        if left_line is None:
             return
 
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        self.state.left_line = left_line
+        self.state.right_line = right_line
 
-        input_img = self.preprocess(rgb)
-        input_tensor = np.expand_dims(input_img, axis=0)
-
-        # INFERENCE TIME MEASURE
-        start = time.time()
-        pred = self.model.predict(input_tensor, verbose=0)
-        end = time.time()
-
-        self.get_logger().info(f"Inference time: {(end - start)*1000:.2f} ms")
-
-        mask = self.postprocess_mask(pred, frame.shape)
-
-        center = self.compute_center(mask)
-
-        if center is None:
-            self.get_logger().warn("Rail not detected")
-            return
-
-        x_norm, y_norm = center
+        # center hesapla
+        y_mid = h * 0.6
+        xl = self.fit_x_at_y(left_line, y_mid)
+        xr = self.fit_x_at_y(right_line, y_mid)
+        xc = (xl + xr) / 2.0
 
         point = Point()
-        point.x = float(x_norm)
-        point.y = float(y_norm)
+        point.x = float(xc / w)
+        point.y = float(y_mid / h)
         point.z = 0.0
-        self.publisher.publish(point)
 
-        h, w = mask.shape
-        cx = int(x_norm * w)
-        cy = int(y_norm * h)
+        self.center_pub.publish(point)
 
-        overlay = frame.copy()
-        overlay[mask > 0] = [0, 255, 0]
+        # debug çizim
+        dbg = frame.copy()
 
-        self.draw_plus(overlay, cx, cy, (0, 0, 255))
-        self.draw_plus(overlay, w // 2, h // 2, (255, 0, 0))
+        l = left_line.astype(int)
+        r = right_line.astype(int)
 
-        try:
-            cv2.imshow("TF Rail Segmentation", overlay)
-            cv2.waitKey(1)
-        except Exception as e:
-            self.get_logger().error(f"OpenCV display error: {str(e)}")
+        cv2.line(dbg, (l[0], l[1]), (l[2], l[3]), (0,255,0), 3)
+        cv2.line(dbg, (r[0], r[1]), (r[2], r[3]), (0,255,0), 3)
+        cv2.circle(dbg, (int(xc), int(y_mid)), 6, (0,0,255), -1)
+
+        debug_msg = self.bridge.cv2_to_imgmsg(dbg, encoding="bgr8")
+        self.debug_pub.publish(debug_msg)
+        cv2.imshow("Rail Edge Detection", dbg)
+        cv2.waitKey(1)
+
+    # -------------------------------------------------
 
 
 def main(args=None):
     rclpy.init(args=args)
-    node = RailSegmentationNode()
+    node = RailEdgeNode()
     rclpy.spin(node)
     node.destroy_node()
     rclpy.shutdown()
