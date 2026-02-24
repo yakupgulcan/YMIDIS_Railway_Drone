@@ -10,6 +10,7 @@ from cv_bridge import CvBridge
 import cv2
 import numpy as np
 import tensorflow as tf
+import time
 
 
 class RailSegmentationNode(Node):
@@ -17,13 +18,24 @@ class RailSegmentationNode(Node):
     def __init__(self):
         super().__init__('rail_tf_segmentation_node')
 
+        self.get_logger().info("Node initializing...")
+
         self.bridge = CvBridge()
 
-        # 🔥 H5 model yükleme
-        self.model = tf.keras.models.load_model(
-            "/home/yakup/ai_models/best_rail_autoencoder_tf_1308.h5",
-            compile=False
-        )
+        # MODEL LOAD
+        try:
+            self.get_logger().info("Loading model...")
+            self.model = tf.keras.models.load_model(
+                "/home/yakup/ai_models/best_rail_autoencoder_tf_1308.h5",
+                compile=False
+            )
+            self.get_logger().info("Model loaded successfully!")
+            self.get_logger().info(f"Model input shape: {self.model.input_shape}")
+            self.get_logger().info(f"Model output shape: {self.model.output_shape}")
+
+        except Exception as e:
+            self.get_logger().error(f"Model load FAILED: {str(e)}")
+            raise e
 
         self.subscription = self.create_subscription(
             Image,
@@ -39,25 +51,19 @@ class RailSegmentationNode(Node):
         self.get_logger().info("TF Rail Segmentation Node Started")
 
     def preprocess(self, frame):
-        """
-        Modelin eğitim input boyutuna göre resize etmen gerek.
-        Örn: 256x256
-        """
-        input_size = (256, 256)  # ⚠️ Bunu eğitim boyutuna göre değiştir
+        input_size = (256, 256)
         resized = cv2.resize(frame, input_size)
         normalized = resized / 255.0
-        return normalized, resized.shape
+        return normalized
 
     def postprocess_mask(self, pred, original_shape):
-        """
-        Model çıktısını binary maskeye çevir.
-        """
+
         mask = pred.squeeze()
 
-        # Eğer sigmoid çıktıysa
+        self.get_logger().info(f"Raw prediction min: {mask.min()}, max: {mask.max()}")
+
         mask = (mask > 0.5).astype(np.uint8)
 
-        # Orijinal boyuta geri büyüt
         mask = cv2.resize(
             mask,
             (original_shape[1], original_shape[0]),
@@ -69,6 +75,8 @@ class RailSegmentationNode(Node):
     def compute_center(self, mask):
         h, w = mask.shape
         ys, xs = np.where(mask > 0)
+
+        self.get_logger().info(f"Mask positive pixel count: {len(xs)}")
 
         if len(xs) == 0:
             return None
@@ -84,15 +92,25 @@ class RailSegmentationNode(Node):
 
     def image_callback(self, msg):
 
-        frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        self.get_logger().info("Image received")
+
+        try:
+            frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        except Exception as e:
+            self.get_logger().error(f"CV bridge error: {str(e)}")
+            return
+
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-        input_img, resized_shape = self.preprocess(rgb)
-
+        input_img = self.preprocess(rgb)
         input_tensor = np.expand_dims(input_img, axis=0)
 
-        # 🔥 Inference
+        # INFERENCE TIME MEASURE
+        start = time.time()
         pred = self.model.predict(input_tensor, verbose=0)
+        end = time.time()
+
+        self.get_logger().info(f"Inference time: {(end - start)*1000:.2f} ms")
 
         mask = self.postprocess_mask(pred, frame.shape)
 
@@ -104,14 +122,12 @@ class RailSegmentationNode(Node):
 
         x_norm, y_norm = center
 
-        # Publish
         point = Point()
         point.x = float(x_norm)
         point.y = float(y_norm)
         point.z = 0.0
         self.publisher.publish(point)
 
-        # Visualization
         h, w = mask.shape
         cx = int(x_norm * w)
         cy = int(y_norm * h)
@@ -119,14 +135,14 @@ class RailSegmentationNode(Node):
         overlay = frame.copy()
         overlay[mask > 0] = [0, 255, 0]
 
-        # Ray merkezi (kırmızı +)
         self.draw_plus(overlay, cx, cy, (0, 0, 255))
-
-        # Kamera merkezi (mavi +)
         self.draw_plus(overlay, w // 2, h // 2, (255, 0, 0))
 
-        cv2.imshow("TF Rail Segmentation", overlay)
-        cv2.waitKey(1)
+        try:
+            cv2.imshow("TF Rail Segmentation", overlay)
+            cv2.waitKey(1)
+        except Exception as e:
+            self.get_logger().error(f"OpenCV display error: {str(e)}")
 
 
 def main(args=None):
