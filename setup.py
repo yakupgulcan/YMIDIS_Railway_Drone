@@ -52,7 +52,7 @@ setup(
             "two_meter_forward = idis_drone.two_meter_forward:main",
             "zehphyr_roll_pitch = idis_drone.zehphyr_roll_pitch:main",
             "custom_gcs = idis_drone.custom_gcs:main",
-            "custom_gcs_v2 = idis_drone.custom_gcs_v2:main",
+            "rail_segmentation = idis_drone.rail_segmentation:main",
         ],
     },
 )
