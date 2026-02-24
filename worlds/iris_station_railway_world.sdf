@@ -106,7 +106,19 @@
     <include>
       <uri>model://iris_with_gimbal</uri>
       <name>iris</name>
-      <pose degrees="true">-175 137 0.195 0 0 90</pose>
+      <pose degrees="true">-187.5100 129.4420 2.58 0 0 90</pose>
+    </include>
+
+    <include>
+      <uri>model://udham_logo</uri>
+      <name>udham_logo_1</name>
+      <pose>-187.5100 129.4420 2.3642 1.6127 0 1.6076</pose>
+    </include>
+
+    <include>
+      <uri>model://udham_logo</uri>
+      <name>udham_logo_2</name>
+      <pose>5.3831 326.2420 1.9 1.6127 0 0</pose>
     </include>
 
     <include>

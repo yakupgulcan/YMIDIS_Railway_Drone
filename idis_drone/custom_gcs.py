@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
     def __init__(self, ros_node: DroneNode):
         super().__init__()
         self.node = ros_node
-        self.setWindowTitle("Yakup Gülcan - Drone GCS")
+        self.setWindowTitle("İDİS UAV - Minimal GCS")
         self.resize(1100, 750)
         
         self.node.image_callback_func = self.emit_image
