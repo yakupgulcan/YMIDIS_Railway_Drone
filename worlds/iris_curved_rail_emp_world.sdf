@@ -40,10 +40,15 @@
     </plugin>
 
     <scene>
-      <ambient>1.0 1.0 1.0</ambient>
-      <background>0.8 0.8 0.8</background>
-      <sky></sky>
+      <ambient>1 1 1 1</ambient>
+      <background>0.800000012 0.800000012 0.800000012 1</background>
+      <sky/>
+      <shadows>true</shadows>
     </scene>
+
+    <gravity>0 0 -9.8000000000000007</gravity>
+    <magnetic_field>5.5644999999999998e-06 2.2875799999999999e-05 -4.2388400000000002e-05</magnetic_field>
+    <atmosphere type='adiabatic'/>
 
     <light type="directional" name="sun">
       <cast_shadows>true</cast_shadows>
@@ -67,15 +72,47 @@
       <surface_model>EARTH_WGS84</surface_model>
     </spherical_coordinates>
 
-    <include>
-      <uri>model://runway</uri>
-        <pose degrees="true">-29 545 0 0 0 363</pose>
-    </include>
 
+    <model name="mud_box">
+      <static>true</static> <pose>0 0 0 0 0 0</pose>
+      <link name="link">
+        
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>5000 5000</size> 
+            </plane>
+          </geometry>
+        </collision>
+
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>5000 5000</size> 
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.36 0.25 0.20 1</ambient>
+            <diffuse>0.36 0.25 0.20 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular> 
+          </material>
+        </visual>
+      </link>
+    </model>
+    
+    
     <include>
       <uri>model://iris_with_gimbal</uri>
       <name>iris</name>
-      <pose degrees="true">0 0 0.195 0 0 90</pose>
+      <pose degrees="true">0 0 0.2 0 0 90</pose>
+    </include>
+
+    <include>
+      <uri>model://railway_curved</uri>
+      <name>railway_curved</name>
+      <pose>100 175 -7.6 1.5708000632433039 0 2.84</pose>
     </include>
 
   </world>
