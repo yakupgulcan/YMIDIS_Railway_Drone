@@ -139,7 +139,7 @@ class SegFormerNode(Node):
 
             # 3. Yanal Sapma (Lateral Error)
             # Ekranın tam ortasından (center_y_img) yatay olarak geçen hizadaki ray merkezini bulalım
-            if vy != 0:
+            if abs(vy) > 1e-4:
                 track_x_at_center = x + (center_y_img - y) * (vx / vy)
             else:
                 track_x_at_center = x
@@ -147,6 +147,11 @@ class SegFormerNode(Node):
             # Sağda ise pozitif, solda ise negatif sapma (Piksel cinsinden)
             lateral_error = float(track_x_at_center - center_x_img)
 
+            # --- Sınırlandırma (Görüntüde ray kaybolurken sonsuza gitmesini önlemek için) ---
+            # Maksimum sapmayı görüntü genişliğinin 2 katı ile sınırla ki program çökmesin (Overflow).
+            max_px_error = float(w * 2.0)
+            lateral_error = float(np.clip(lateral_error, -max_px_error, max_px_error))
+            track_x_at_center = center_x_img + lateral_error
 
             lateral_error_m = self.calculate_lateral_error_meter(lateral_error)
 
@@ -178,7 +183,7 @@ class SegFormerNode(Node):
             # Segmentasyon bulunamazsa Failsafe
             lateral_error = 0.0
             yaw_error = 0.0
-            lateral_error_m = 0
+            lateral_error_m = 0.0
             overlay = rgb.copy()
             cv2.putText(overlay, "RAY BULUNAMADI", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 3)
 
