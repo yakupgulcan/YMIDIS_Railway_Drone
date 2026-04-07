@@ -1,6 +1,8 @@
 from setuptools import setup, find_packages
 import os
 
+from idis_drone import rail_follower_lqr
+
 package_name = 'idis_drone'
 
 data_files = [
@@ -54,6 +56,8 @@ setup(
             "custom_gcs = idis_drone.custom_gcs:main",
             "rail_segmentation = idis_drone.rail_segmentation:main",
             "save_video = idis_drone.save_video:main",
+            "rail_follower_lqr = idis_drone.rail_follower_lqr:main",
+            
         ],
     },
 )
