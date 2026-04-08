@@ -57,7 +57,7 @@ setup(
             "rail_segmentation = idis_drone.rail_segmentation:main",
             "save_video = idis_drone.save_video:main",
             "rail_follower_lqr = idis_drone.rail_follower_lqr:main",
-            
+            "rail_data_logger = idis_drone.rail_data_logger:main",
         ],
     },
 )
