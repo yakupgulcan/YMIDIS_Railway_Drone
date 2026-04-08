@@ -2,10 +2,13 @@
 import rclpy
 from rclpy.node import Node
 import numpy as np
+import os
+from datetime import datetime
 from std_msgs.msg import Float32MultiArray
-
-# VelocityBody gönderimi için mavros_msgs içinden PositionTarget mesajını kullanacağız
 from mavros_msgs.msg import PositionTarget
+from geometry_msgs.msg import TwistStamped
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+from idis_drone.rail_data_logger import CsvWriter
 
 class RailFollower(Node):
     def __init__(self):
@@ -27,8 +30,8 @@ class RailFollower(Node):
         self.C = np.array([[1, 0, 0, 0],
                           [0, 0, 1, 0]])
 
-        self.K = np.array([[4.1523, 2.7641, 3.4812, 0.5428],
-                          [1.0721, 0.5428, 9.8714, 4.2155]])
+        self.K = np.array([[0.9467, 2.9795, 2.1119, 0.3015],
+                          [0.7546, 0.2365, 3.8497, 5.2295]])
 
         self.L = np.array([[0.9521, 0.0412],
                           [4.2105, 0.1834],
@@ -36,24 +39,40 @@ class RailFollower(Node):
                           [0.1834, 3.8921]])
 
         # --- 2. DURUM, KONTROL VE LİMİT DEĞİŞKENLERİ ---
-        self.x_hat = np.zeros((4, 1)) 
-        self.u = np.zeros((2, 1))     
-        self.y = np.zeros((2, 1))     
+        self.x_hat = np.zeros((4, 1))
+        self.u = np.zeros((2, 1))
+        self.y = np.zeros((2, 1))
+        self.act_vx = 0.0        # body vx  — velocity_body'den
+        self.act_vy = 0.0        # body vy
+        self.act_yaw_rate = 0.0  # angular.z
 
         # Kontrolcü Limitleri (Fiziksel Satürasyon)
-        self.max_vy = 0.5  # Maksimum yanal hız (m/s)
-        self.max_wz = 0.3  # Maksimum dönüş hızı (rad/s)
+        self.max_vy = 0.2  # Maksimum yanal hız (m/s)
+        self.max_wz = 0.1  # Maksimum dönüş hızı (rad/s)
         
         # Ölü Bölge (Deadband)
-        self.deadband_y = 0.05    # 5 cm
-        self.deadband_yaw = 0.03  # ~1.7 derece
+        # self.deadband_y = 0.05    # 5 cm
+        # self.deadband_yaw = 0.03  # ~1.7 derece
 
         # --- 3. ROS 2 ABONELİK VE YAYIN ---
         self.error_sub = self.create_subscription(
-            Float32MultiArray, 
-            '/ray_center_yaw', 
-            self.error_callback, 
+            Float32MultiArray,
+            '/ray_center_yaw',
+            self.error_callback,
             10
+        )
+
+        mavros_qos = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10,
+        )
+
+        self.vel_sub = self.create_subscription(
+            TwistStamped,
+            '/mavros/local_position/velocity_body',
+            self.velocity_callback,
+            mavros_qos,
         )
         
         # raw/local topiğine PositionTarget(PositionIgnore VelBody) basıyoruz
@@ -64,7 +83,13 @@ class RailFollower(Node):
         )
         
         self.timer = self.create_timer(self.dt, self.control_loop)
-        
+
+        # --- 4. VERİ KAYIT ---
+        log_dir = os.path.expanduser("~/rail_logs")
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_path = os.path.join(log_dir, f"rail_log_{ts}.csv")
+        self.csv = CsvWriter(log_path)
+
         self.get_logger().info("LQR Temelli Ray Takip Kontrolcüsü Başlatıldı.")
 
     def error_callback(self, msg):
@@ -76,13 +101,18 @@ class RailFollower(Node):
             raw_ey = msg.data[0]
             raw_epsi = msg.data[1]
 
-            if abs(raw_ey) < self.deadband_y:
-                raw_ey = 0.0
-            if abs(raw_epsi) < self.deadband_yaw:
-                raw_epsi = 0.0
+            # if abs(raw_ey) < self.deadband_y:
+            #     raw_ey = 0.0
+            # if abs(raw_epsi) < self.deadband_yaw:
+            #     raw_epsi = 0.0
 
             self.y[0, 0] = raw_ey
             self.y[1, 0] = raw_epsi
+
+    def velocity_callback(self, msg: TwistStamped):
+        self.act_vx       = msg.twist.linear.x
+        self.act_vy       = msg.twist.linear.y
+        self.act_yaw_rate = msg.twist.angular.z
 
     def control_loop(self):
         # --- ADIM 1: GÖZLEMCİ GÜNCELLEME ---
@@ -128,8 +158,23 @@ class RailFollower(Node):
         
         # Yaw Rate komutu
         msg.yaw_rate = float(self.u[1, 0]) # Z etrafında dönüş hızı
-        
+
         self.cmd_pub.publish(msg)
+
+        # --- ADIM 4: VERİ KAYIT ---
+        self.csv.write(
+            raw_ey=self.y[0, 0],
+            raw_epsi=self.y[1, 0],
+            cmd_vy=self.u[0, 0],
+            cmd_wz=self.u[1, 0],
+            act_vx=self.act_vx,
+            act_vy=self.act_vy,
+            act_yaw_rate=self.act_yaw_rate,
+        )
+
+    def destroy_node(self):
+        self.csv.close()
+        super().destroy_node()
 
 def main(args=None):
     rclpy.init(args=args)
