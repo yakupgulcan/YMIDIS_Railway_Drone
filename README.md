@@ -40,7 +40,7 @@ Gazebo Model Dosyaları | idis_drone.zip içinde bulunan model dosyaları models
 **1. Repoyu klonla:**
 ```bash
 cd ~/ros2_ws/src
-git clone https://github.com/yakupgulcan/idis_drone.git
+git clone repo_url
 ```
 
 **2. Gazebo model dosyalarını ekle:**
