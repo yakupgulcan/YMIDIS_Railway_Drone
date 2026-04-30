@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import rclpy
 from rclpy.node import Node
 import numpy as np
@@ -11,7 +12,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from idis_drone.rail_data_logger import CsvWriter
 
 class RailFollower(Node):
-    def __init__(self):
+    def __init__(self, log_suffix: str = ""):
         super().__init__('rail_follower_lqg') 
 
         # --- 1. MATRİS TANIMLAMALARI ---
@@ -29,14 +30,22 @@ class RailFollower(Node):
 
         self.C = np.array([[1, 0, 0, 0],
                           [0, 0, 1, 0]])
+        # # lqr GÜZEL K matrisi
+        # self.K = np.array([[0.3038, 1.1819, 0.8856, 0.3083],
+        #                   [0.3223, 0.2811, 1.7643, 2.5318]]) 
 
-        self.K = np.array([[0.9467, 2.9795, 2.1119, 0.3015],
-                          [0.7546, 0.2365, 3.8497, 5.2295]])
+        self.K = np.array([[0.0818, 0.4426, 0.3443, 0.2518],
+                          [0.1228, 0.2409, 0.8160, 1.3772]]) 
 
-        self.L = np.array([[0.9521, 0.0412],
-                          [4.2105, 0.1834],
-                          [0.0152, 0.9485],
-                          [0.1834, 3.8921]])
+        # self.L = np.array([[0.9521, 0.0412],
+        #                   [4.2105, 0.1834],
+        #                   [0.0152, 0.9485],
+        #                   [0.1834, 3.8921]])
+        
+        self.L = np.array([[1.5400, 0.2000],
+                          [7.1200, 1.4500],
+                          [0.0500, 1.5100],
+                          [0.4500, 6.8800]])
 
         # --- 2. DURUM, KONTROL VE LİMİT DEĞİŞKENLERİ ---
         self.x_hat = np.zeros((4, 1))
@@ -47,11 +56,11 @@ class RailFollower(Node):
         self.act_yaw_rate = 0.0  # angular.z
 
         # Kontrolcü Limitleri (Fiziksel Satürasyon)
-        self.max_vy = 0.2  # Maksimum yanal hız (m/s)
-        self.max_wz = 0.1  # Maksimum dönüş hızı (rad/s)
+        self.max_vy = 10.2  # Maksimum yanal hız (m/s)
+        self.max_wz = 10.1  # Maksimum dönüş hızı (rad/s)
         
-        # Ölü Bölge (Deadband)
-        # self.deadband_y = 0.05    # 5 cm
+        # # Ölü Bölge (Deadband)
+        # self.deadband_y = 0.30    # 5 cm
         # self.deadband_yaw = 0.03  # ~1.7 derece
 
         # --- 3. ROS 2 ABONELİK VE YAYIN ---
@@ -87,7 +96,8 @@ class RailFollower(Node):
         # --- 4. VERİ KAYIT ---
         log_dir = os.path.expanduser("~/rail_logs")
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_path = os.path.join(log_dir, f"rail_log_{ts}.csv")
+        suffix = f"_{log_suffix}" if log_suffix else ""
+        log_path = os.path.join(log_dir, f"rail_log_{ts}{suffix}.csv")
         self.csv = CsvWriter(log_path)
 
         self.get_logger().info("LQR Temelli Ray Takip Kontrolcüsü Başlatıldı.")
@@ -105,9 +115,9 @@ class RailFollower(Node):
             #     raw_ey = 0.0
             # if abs(raw_epsi) < self.deadband_yaw:
             #     raw_epsi = 0.0
-
-            self.y[0, 0] = raw_ey
-            self.y[1, 0] = raw_epsi
+            alpha = 0.3
+            self.y[0, 0] = (1 - alpha) * self.y[0, 0] + alpha * raw_ey
+            self.y[1, 0] = (1 - alpha) * self.y[1, 0] + alpha * raw_epsi
 
     def velocity_callback(self, msg: TwistStamped):
         self.act_vx       = msg.twist.linear.x
@@ -150,7 +160,7 @@ class RailFollower(Node):
             PositionTarget.IGNORE_AFZ |
             PositionTarget.IGNORE_YAW
         )
-
+        
         # Hız komutları
         msg.velocity.x = 2.0  # İleri doğru sürekli hız
         msg.velocity.y = float(self.u[0, 0])  # Yanal hız (Sağa doğru +Y)
@@ -176,9 +186,14 @@ class RailFollower(Node):
         self.csv.close()
         super().destroy_node()
 
-def main(args=None):
-    rclpy.init(args=args)
-    node = RailFollower()
+def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--log-file", default="", metavar="SUFFIX",
+                        help="Log dosyası için isteğe bağlı ek (örn: altitude=5m_kp=09)")
+    known, remaining = parser.parse_known_args()
+
+    rclpy.init(args=remaining)
+    node = RailFollower(log_suffix=known.log_file)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

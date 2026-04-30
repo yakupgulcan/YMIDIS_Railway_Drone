@@ -66,8 +66,22 @@ class SegFormerNode(Node):
         self.model = SegformerForSemanticSegmentation.from_pretrained(MODEL_PATH).to(DEVICE)
         if DEVICE == "cuda":
             self.model = self.model.half()
-        self.processor = SegformerImageProcessor.from_pretrained(MODEL_PATH)
+        # Processor sadece config okumak için yükle; normalizasyon manuel yapılıyor
+        processor_cfg = SegformerImageProcessor.from_pretrained(MODEL_PATH)
+        _dtype = torch.float16 if DEVICE == "cuda" else torch.float32
+        # ImageNet normalizasyon parametreleri (1,3,1,1) şeklinde GPU'da tut
+        _mean = getattr(processor_cfg, "image_mean", [0.485, 0.456, 0.406])
+        _std  = getattr(processor_cfg, "image_std",  [0.229, 0.224, 0.225])
+        self._norm_mean = torch.tensor(_mean, dtype=_dtype).view(1, 3, 1, 1).to(DEVICE)
+        self._norm_std  = torch.tensor(_std,  dtype=_dtype).view(1, 3, 1, 1).to(DEVICE)
         self.model.eval()
+
+        # Overlay çizimi için önceden ayrılmış buffer
+        self._mask_colored = np.zeros((INPUT_SIZE[1], INPUT_SIZE[0], 3), dtype=np.uint8)
+
+        # Görselleştirme throttle — her N frame'de bir imshow/overlay yayın
+        self._vis_every = 3
+        self._frame_count = 0
 
         # Inference thread setup
         self._latest_frame = None
@@ -117,16 +131,18 @@ class SegFormerNode(Node):
             self._process_frame(frame)
 
     def _process_frame(self, frame):
+        self._frame_count += 1
+
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
         # Resize to model input — tüm geometry hesaplamaları INPUT_SIZE alanında
         resized = cv2.resize(rgb, INPUT_SIZE)
 
-        inputs = self.processor(images=resized, return_tensors="pt")
-        if DEVICE == "cuda":
-            inputs = {k: v.half().to(DEVICE) for k, v in inputs.items()}
-        else:
-            inputs = {k: v.to(DEVICE) for k, v in inputs.items()}
+        # Manuel normalizasyon: processor çağrısını (PIL + normalize) atla
+        _dtype = torch.float16 if DEVICE == "cuda" else torch.float32
+        t = torch.from_numpy(resized).permute(2, 0, 1).unsqueeze(0).to(dtype=_dtype, device=DEVICE) / 255.0
+        t = (t - self._norm_mean) / self._norm_std
+        inputs = {"pixel_values": t}
 
         with torch.no_grad():
             outputs = self.model(**inputs)
@@ -148,6 +164,8 @@ class SegFormerNode(Node):
         # Ekranın merkez koordinatları (INPUT_SIZE uzayında)
         center_x_img = INPUT_SIZE[0] / 2
         center_y_img = INPUT_SIZE[1] / 2
+
+        do_vis = (self._frame_count % self._vis_every == 0)
 
         if len(xs) > 50:  # Yeterli segmentasyon pikseli varsa
             # 1. OpenCV ile Doğru Uydurma (Dikey doğrular için çok daha kararlıdır)
@@ -183,50 +201,60 @@ class SegFormerNode(Node):
 
             lateral_error_m = self.calculate_lateral_error_meter(lateral_error)
 
-            # --- Görselleştirme (Overlay) ---
-            mask_colored = np.zeros_like(resized)
-            mask_colored[pred == 1] = [0, 255, 0]
-            overlay = cv2.addWeighted(resized, 0.7, mask_colored, 0.3, 0)
+            # --- Kontrol çıktısını hemen yayınla (overlay bekleme yok) ---
+            info_msg = Float32MultiArray()
+            info_msg.data = [lateral_error_m, yaw_error]
+            self.info_pub.publish(info_msg)
 
-            h, w = INPUT_SIZE[1], INPUT_SIZE[0]
+            # --- Görselleştirme (her vis_every frame'de bir) ---
+            if do_vis:
+                self._mask_colored[:] = 0
+                self._mask_colored[pred == 1] = [0, 255, 0]
+                overlay = cv2.addWeighted(resized, 0.7, self._mask_colored, 0.3, 0)
 
-            # Rayın tahmini yönelimi (Kırmızı çizgi)
-            t0, t1 = -h, h
-            pt1 = (int(x + t0*vx), int(y + t0*vy))
-            pt2 = (int(x + t1*vx), int(y + t1*vy))
-            cv2.line(overlay, pt1, pt2, (0, 0, 255), 2)
+                h = INPUT_SIZE[1]
 
-            # Kameranın (Dronun) Merkez Ekseni (Sarı çizgi)
-            cv2.line(overlay, (int(center_x_img), 0), (int(center_x_img), h), (0, 255, 255), 1)
+                # Rayın tahmini yönelimi (Kırmızı çizgi)
+                t0, t1 = -h, h
+                pt1 = (int(x + t0*vx), int(y + t0*vy))
+                pt2 = (int(x + t1*vx), int(y + t1*vy))
+                cv2.line(overlay, pt1, pt2, (0, 0, 255), 2)
 
-            # Yanal Sapmayı Çizdirme (Mor çizgi)
-            cv2.line(overlay, (int(center_x_img), int(center_y_img)), (int(track_x_at_center), int(center_y_img)), (255, 0, 255), 3)
-            cv2.circle(overlay, (int(track_x_at_center), int(center_y_img)), 5, (255, 0, 0), -1)
+                # Kameranın (Dronun) Merkez Ekseni (Sarı çizgi)
+                cv2.line(overlay, (int(center_x_img), 0), (int(center_x_img), h), (0, 255, 255), 1)
 
-            cv2.putText(overlay, f"Lat Err: {lateral_error_m:.2f} m", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-            cv2.putText(overlay, f"Yaw Err: {np.degrees(yaw_error):.1f} deg", (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                # Yanal Sapmayı Çizdirme (Mor çizgi)
+                cv2.line(overlay, (int(center_x_img), int(center_y_img)), (int(track_x_at_center), int(center_y_img)), (255, 0, 255), 3)
+                cv2.circle(overlay, (int(track_x_at_center), int(center_y_img)), 5, (255, 0, 0), -1)
+
+                cv2.putText(overlay, f"Lat Err: {lateral_error_m:.2f} m", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                cv2.putText(overlay, f"Yaw Err: {np.degrees(yaw_error):.1f} deg", (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+
+                overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
+                cv2.imshow("SegFormer Prediction + Centerline", overlay_bgr)
+                cv2.waitKey(1)
+                msg_out = self.bridge.cv2_to_imgmsg(overlay_bgr, encoding="bgr8")
+                self.overlay_pub.publish(msg_out)
 
         else:
             # Segmentasyon bulunamazsa Failsafe
             lateral_error = 0.0
             yaw_error = 0.0
             lateral_error_m = 0.0
-            overlay = resized.copy()
-            cv2.putText(overlay, "RAY BULUNAMADI", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 3)
 
-        overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
+            # Kontrol çıktısını yine hemen yayınla
+            info_msg = Float32MultiArray()
+            info_msg.data = [lateral_error_m, yaw_error]
+            self.info_pub.publish(info_msg)
 
-        cv2.imshow("SegFormer Prediction + Centerline", overlay_bgr)
-        cv2.waitKey(1)
-
-        # Publish overlay
-        msg_out = self.bridge.cv2_to_imgmsg(overlay_bgr, encoding="bgr8")
-        self.overlay_pub.publish(msg_out)
-
-        # Publish info [lateral_error_m, yaw_error_rad]
-        info_msg = Float32MultiArray()
-        info_msg.data = [lateral_error_m, yaw_error]
-        self.info_pub.publish(info_msg)
+            if do_vis:
+                overlay = resized.copy()
+                cv2.putText(overlay, "RAY BULUNAMADI", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 3)
+                overlay_bgr = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
+                cv2.imshow("SegFormer Prediction + Centerline", overlay_bgr)
+                cv2.waitKey(1)
+                msg_out = self.bridge.cv2_to_imgmsg(overlay_bgr, encoding="bgr8")
+                self.overlay_pub.publish(msg_out)
 
 
 def main(args=None):
